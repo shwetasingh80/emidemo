@@ -1,0 +1,45 @@
+name: emi_locker
+description: "EMI Locker - Flutter DPC App for Android device management based on EMI payments."
+
+publish_to: 'none'
+
+
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+
+  cupertino_icons: ^1.0.8
+  workmanager: ^0.9.0+3
+  flutter_riverpod: ^3.3.1
+  shared_preferences: ^2.5.5
+  dio: ^5.9.2
+  # ── Secure Storage (token) ──────────────────
+  flutter_secure_storage: ^10.0.0
+
+  # ── UI / Fonts / Animations ─────────────────
+  google_fonts: ^8.0.2
+  flutter_animate: ^4.5.2
+  url_launcher: ^6.3.2
+  qr_flutter: ^4.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+
+  flutter_lints: ^6.0.0
+
+
+flutter:
+
+
+  uses-material-design: true
+
+
+

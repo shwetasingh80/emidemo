@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">EMI Locker</string>
+    <string name="device_admin_description">
+    This app requires device admin permission to function properly.
+</string>
+</resources>
