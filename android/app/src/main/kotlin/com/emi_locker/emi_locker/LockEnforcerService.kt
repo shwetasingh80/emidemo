@@ -36,19 +36,25 @@ class LockEnforcerService : Service() {
         override fun run() {
             val locked = getSharedPreferences("emi_dpc", Context.MODE_PRIVATE)
                 .getBoolean("device_locked", false)
+
             if (!locked) { stopSelf(); return }
-            bringToFront()
-            handler.postDelayed(this, 300)
+
+            // Sirf overlay restart karo — bringToFront nahi
+            if (android.provider.Settings.canDrawOverlays(this@LockEnforcerService)) {
+                EmiOverlayService.start(this@LockEnforcerService)
+            } else {
+                bringToFront()
+            }
+
+            handler.postDelayed(this, 1000)
         }
     }
 
-    // Screen on, unlock, boot - sab pe app wapas lao
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_ON,
-                Intent.ACTION_USER_PRESENT,
-                Intent.ACTION_BOOT_COMPLETED -> bringToFront()
+                Intent.ACTION_USER_PRESENT -> bringToFront()
             }
         }
     }
@@ -57,20 +63,15 @@ class LockEnforcerService : Service() {
         super.onCreate()
         createNotificationChannel()
         startForeground(NOTIF_ID, buildNotification())
-
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
-            addAction(Intent.ACTION_BOOT_COMPLETED)
         }
         registerReceiver(systemReceiver, filter)
         handler.post(enforceRunnable)
-        Log.d(TAG, "Started")
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        return START_STICKY
-    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
@@ -82,25 +83,45 @@ class LockEnforcerService : Service() {
 
     private fun bringToFront() {
         try {
-            startActivity(
-                Intent(this, MainActivity::class.java).apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    )
-                }
-            )
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+            }
+            startActivity(intent)
         } catch (e: Exception) {
-            Log.e(TAG, "bringToFront: ${e.message}")
+            Log.e(TAG, "bringToFront failed: ${e.message}")
+            // Fallback: fullscreen notification
+            showFullscreenNotification()
         }
+    }
+
+    private fun showFullscreenNotification() {
+        val fullscreenIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val fullscreenPi = PendingIntent.getActivity(
+            this, 1, fullscreenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("EMI Payment Pending")
+            .setContentText("Tap karo — EMI bharo device unlock hoga")
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setFullScreenIntent(fullscreenPi, true)
+            .setContentIntent(fullscreenPi)
+            .setOngoing(true)
+            .build()
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIF_ID + 1, notification)
     }
 
     private fun createNotificationChannel() {
         val channel = NotificationChannel(
             CHANNEL_ID, "EMI Lock Active",
-            NotificationManager.IMPORTANCE_LOW
+            NotificationManager.IMPORTANCE_HIGH
         ).apply {
             setShowBadge(false)
             setSound(null, null)

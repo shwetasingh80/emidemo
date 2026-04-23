@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">EMI Locker</string>
-    <string name="device_admin_description">
-    This app requires device admin permission to function properly.
-</string>
+    <string name="device_admin_description">This app requires device admin permission to function properly.</string>
+    <string name="accessibility_description">EMI Locker uses accessibility to prevent unauthorized uninstallation during active EMI period.</string>
 </resources>

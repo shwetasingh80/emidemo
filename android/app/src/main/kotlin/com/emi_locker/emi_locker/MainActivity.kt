@@ -20,6 +20,19 @@ class MainActivity : FlutterActivity() {
     private val CHANNEL = "emi_locker/device"
     private var isLocked = false
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("open_payment", false)) {
+            // Flutter ko batao payment screen open karo
+            flutterEngine?.dartExecutor?.binaryMessenger?.let { messenger ->
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    io.flutter.plugin.common.MethodChannel(messenger, "emi_locker/device")
+                        .invokeMethod("openPaymentScreen", null)
+                }, 300)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         syncLockState()
@@ -143,6 +156,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        val service = "$packageName/${EmiAccessibilityService::class.java.canonicalName}"
+        val enabledServices = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return enabledServices.split(":").any { it.equals(service, ignoreCase = true) }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -174,19 +196,23 @@ class MainActivity : FlutterActivity() {
                             isLocked = true
                             applyAllRestrictions()
                             LockEnforcerService.start(this)
-                            // Overlay service start karo - call screen jaisa
                             if (Settings.canDrawOverlays(this)) {
                                 EmiOverlayService.start(this)
-                            } else {
-                                startActivity(
-                                    Intent(
-                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                        Uri.parse("package:$packageName")
-                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
                             }
                         }
                         result.success(success)
+                    }
+
+                    "hideOverlay" -> {
+                        EmiOverlayService.stop(this)
+                        result.success(true)
+                    }
+
+                    "showOverlay" -> {
+                        if (Settings.canDrawOverlays(this)) {
+                            EmiOverlayService.start(this)
+                        }
+                        result.success(true)
                     }
 
                     "unlockDevice" -> {
@@ -223,6 +249,18 @@ class MainActivity : FlutterActivity() {
                                     ComponentName(this@MainActivity, EmiDeviceAdminReceiver::class.java)
                                 )
                             }
+                        )
+                        result.success(true)
+                    }
+
+                    "isAccessibilityEnabled" -> {
+                        result.success(isAccessibilityServiceEnabled())
+                    }
+
+                    "requestAccessibilityPermission" -> {
+                        startActivity(
+                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
                         result.success(true)
                     }

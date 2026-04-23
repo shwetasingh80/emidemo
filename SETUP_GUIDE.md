@@ -87,7 +87,7 @@ Jab device locked hai:
 - EMI details (total, paid, due)
 - Progress bar
 - Due date aur amount
-- "Abhi EMI Bharo" button (payment link khulta hai)
+- "PAY EMI NOW" button (payment link khulta hai)
 - "Finance company se baat karo" button (call karta hai)
 
 ### Kya Nahi Kar Sakte:

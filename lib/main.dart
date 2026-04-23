@@ -1,5 +1,6 @@
-// lib/main.dart
-import 'package:emi_locker/admin.dart';
+import 'package:emi_locker/admin/admin.dart';
+import 'package:emi_locker/auth/login_screen.dart';
+import 'package:emi_locker/auth/token_service.dart';
 import 'package:emi_locker/dpc_service.dart';
 import 'package:emi_locker/emi_model.dart';
 import 'package:emi_locker/lock_screen.dart';
@@ -12,18 +13,18 @@ import 'package:workmanager/workmanager.dart';
 @pragma('vm:entry-point')
 void callbackDispatcher() {
   Workmanager().executeTask((taskName, inputData) async {
-    // Background mein bhi lock state check hoti hai
     return true;
   });
 }
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.light,
-  ));
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+    ),
+  );
 
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
@@ -56,28 +57,29 @@ class EmiLockerApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const _SplashChecker(),
+      home: const SplashChecker(),
       routes: {
         '/lock': (ctx) {
           final emi = ModalRoute.of(ctx)!.settings.arguments as EmiInfo?;
           return LockScreen(emiInfo: emi ?? EmiInfo.mockData());
         },
         '/admin': (ctx) => const AdminDashboardScreen(),
-        '/home': (ctx) => const _HomeScreen(),
+        '/home': (ctx) => const HomeScreen(),
         '/provisioning': (ctx) => const ProvisioningScreen(),
+        '/login': (ctx) => const LoginScreen(),
       },
     );
   }
 }
 
 // ── Splash - check karo locked hai ya nahi ────────────────────────────────
-class _SplashChecker extends StatefulWidget {
-  const _SplashChecker();
+class SplashChecker extends StatefulWidget {
+  const SplashChecker({super.key});
   @override
-  State<_SplashChecker> createState() => _SplashCheckerState();
+  State<SplashChecker> createState() => _SplashCheckerState();
 }
 
-class _SplashCheckerState extends State<_SplashChecker> {
+class _SplashCheckerState extends State<SplashChecker> {
   @override
   void initState() {
     super.initState();
@@ -88,17 +90,20 @@ class _SplashCheckerState extends State<_SplashChecker> {
     await Future.delayed(const Duration(milliseconds: 800));
     if (!mounted) return;
 
-    // TESTING: Native lock check + mock data fallback
-    final isLocked = await DeviceService.isLocked();
+    // Pehle lock check karo
     final emi = await EmiInfo.loadFromLocal();
+    if (emi?.isLocked == true) {
+      Navigator.pushReplacementNamed(context, '/lock', arguments: emi);
+      return;
+    }
 
+    // Phir login check karo
+    final isLoggedIn = await TokenService.isLoggedIn();
     if (!mounted) return;
-
-    if (isLocked || emi?.isLocked == true) {
-      Navigator.pushReplacementNamed(context, '/lock',
-          arguments: emi ?? EmiInfo.mockData());
-    } else {
+    if (isLoggedIn) {
       Navigator.pushReplacementNamed(context, '/home');
+    } else {
+      Navigator.pushReplacementNamed(context, '/login');
     }
   }
 
@@ -115,28 +120,36 @@ class _SplashCheckerState extends State<_SplashChecker> {
               height: 72,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: const Color(0xFFEF4444).withOpacity(0.15),
+                color: const Color(0xFFEF4444).withValues(alpha: 0.15),
                 border: Border.all(
-                  color: const Color(0xFFEF4444).withOpacity(0.4),
+                  color: const Color(0xFFEF4444).withValues(alpha: 0.4),
                   width: 1.5,
                 ),
               ),
-              child: const Icon(Icons.lock_rounded,
-                  color: Color(0xFFEF4444), size: 32),
+              child: const Icon(
+                Icons.lock_rounded,
+                color: Color(0xFFEF4444),
+                size: 32,
+              ),
             ),
             const SizedBox(height: 20),
-            const Text('EMI LOCKER',
-                style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 3)),
+            const Text(
+              'EMI LOCKER',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 3,
+              ),
+            ),
             const SizedBox(height: 40),
             const SizedBox(
               width: 24,
               height: 24,
               child: CircularProgressIndicator(
-                  strokeWidth: 2, color: Color(0xFFEF4444)),
+                strokeWidth: 2,
+                color: Color(0xFFEF4444),
+              ),
             ),
           ],
         ),
@@ -146,15 +159,16 @@ class _SplashCheckerState extends State<_SplashChecker> {
 }
 
 // ── Home Screen - normal user screen ─────────────────────────────────────
-class _HomeScreen extends StatefulWidget {
-  const _HomeScreen();
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
   @override
-  State<_HomeScreen> createState() => _HomeScreenState();
+  State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<_HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> {
   bool _isAdmin = false;
   bool _hasOverlay = false;
+  bool _hasAccessibility = false;
 
   @override
   void initState() {
@@ -165,8 +179,14 @@ class _HomeScreenState extends State<_HomeScreen> {
   Future<void> _checkPermissions() async {
     final admin = await DeviceService.isDeviceAdminActive();
     final overlay = await DeviceService.hasOverlayPermission();
-    if (mounted) setState(() { _isAdmin = admin; _hasOverlay = overlay; });
-    // Overlay permission nahi hai to Google Maps jaisa dialog dikhao
+    final accessibility = await DeviceService.isAccessibilityEnabled();
+    if (mounted) {
+      setState(() {
+        _isAdmin = admin;
+        _hasOverlay = overlay;
+        _hasAccessibility = accessibility;
+      });
+    }
     if (!overlay && mounted) {
       await Future.delayed(const Duration(milliseconds: 500));
       if (mounted) _showOverlayPermissionDialog();
@@ -187,13 +207,18 @@ class _HomeScreenState extends State<_HomeScreen> {
                 color: const Color(0xFFEF4444).withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.layers_rounded,
-                  color: Color(0xFFEF4444), size: 22),
+              child: const Icon(
+                Icons.layers_rounded,
+                color: Color(0xFFEF4444),
+                size: 22,
+              ),
             ),
             const SizedBox(width: 12),
             const Expanded(
-              child: Text('Permission Required',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              child: Text(
+                'Permission Required',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              ),
             ),
           ],
         ),
@@ -202,20 +227,25 @@ class _HomeScreenState extends State<_HomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'EMI Locker ko "Appear on Top" permission chahiye taaki:',
+              'Allow th permission of EMI Locker for "Appear on Top" because:',
               style: TextStyle(fontSize: 13, color: Colors.black87),
             ),
             const SizedBox(height: 12),
-            _permissionPoint('🔒', 'EMI due hone pe screen lock ho sake'),
-            _permissionPoint('📱', 'Lock screen sab apps ke upar dikhe'),
-            _permissionPoint('🚫', 'User lock bypass na kar sake'),
+            _permissionPoint('🔒', 'Lock the device when EMI is due.'),
+            _permissionPoint(
+              '📱',
+              'The lock screen should overlay all applications.',
+            ),
+            _permissionPoint(
+              '🚫',
+              'The user should not be able to bypass the lock.',
+            ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Baad Mein',
-                style: TextStyle(color: Colors.grey)),
+            child: const Text('Later', style: TextStyle(color: Colors.grey)),
           ),
           ElevatedButton(
             onPressed: () {
@@ -226,9 +256,10 @@ class _HomeScreenState extends State<_HomeScreen> {
               backgroundColor: const Color(0xFFEF4444),
               foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8)),
+                borderRadius: BorderRadius.circular(8),
+              ),
             ),
-            child: const Text('Allow Karo'),
+            child: const Text('Allow'),
           ),
         ],
       ),
@@ -243,8 +274,10 @@ class _HomeScreenState extends State<_HomeScreen> {
           Text(emoji, style: const TextStyle(fontSize: 14)),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(text,
-                style: const TextStyle(fontSize: 12, color: Colors.black54)),
+            child: Text(
+              text,
+              style: const TextStyle(fontSize: 12, color: Colors.black54),
+            ),
           ),
         ],
       ),
@@ -263,7 +296,7 @@ class _HomeScreenState extends State<_HomeScreen> {
             const SizedBox(height: 16),
             const Text('Device Active', style: TextStyle(fontSize: 20)),
             const SizedBox(height: 8),
-            const Text('Sab EMI current hai'),
+            const Text('All Current EMI'),
             const SizedBox(height: 32),
 
             // Device Admin status
@@ -271,25 +304,35 @@ class _HomeScreenState extends State<_HomeScreen> {
               margin: const EdgeInsets.symmetric(horizontal: 32),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: _isAdmin ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
+                color: _isAdmin
+                    ? const Color(0xFFD1FAE5)
+                    : const Color(0xFFFEE2E2),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: _isAdmin ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                  color: _isAdmin
+                      ? const Color(0xFF10B981)
+                      : const Color(0xFFEF4444),
                 ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    _isAdmin ? Icons.verified_user : Icons.warning_amber_rounded,
-                    color: _isAdmin ? const Color(0xFF065F46) : const Color(0xFFDC2626),
+                    _isAdmin
+                        ? Icons.verified_user
+                        : Icons.warning_amber_rounded,
+                    color: _isAdmin
+                        ? const Color(0xFF065F46)
+                        : const Color(0xFFDC2626),
                     size: 18,
                   ),
                   const SizedBox(width: 8),
                   Text(
                     _isAdmin ? 'Device Admin: Active ✅' : 'Device Admin: OFF ❌',
                     style: TextStyle(
-                      color: _isAdmin ? const Color(0xFF065F46) : const Color(0xFFDC2626),
+                      color: _isAdmin
+                          ? const Color(0xFF065F46)
+                          : const Color(0xFFDC2626),
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -302,25 +345,79 @@ class _HomeScreenState extends State<_HomeScreen> {
               margin: const EdgeInsets.symmetric(horizontal: 32),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: _hasOverlay ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
+                color: _hasOverlay
+                    ? const Color(0xFFD1FAE5)
+                    : const Color(0xFFFEE2E2),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(
-                  color: _hasOverlay ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                  color: _hasOverlay
+                      ? const Color(0xFF10B981)
+                      : const Color(0xFFEF4444),
                 ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    _hasOverlay ? Icons.layers_rounded : Icons.layers_clear_rounded,
-                    color: _hasOverlay ? const Color(0xFF065F46) : const Color(0xFFDC2626),
+                    _hasOverlay
+                        ? Icons.layers_rounded
+                        : Icons.layers_clear_rounded,
+                    color: _hasOverlay
+                        ? const Color(0xFF065F46)
+                        : const Color(0xFFDC2626),
                     size: 18,
                   ),
                   const SizedBox(width: 8),
                   Text(
                     _hasOverlay ? 'Overlay: Active ✅' : 'Overlay: OFF ❌',
                     style: TextStyle(
-                      color: _hasOverlay ? const Color(0xFF065F46) : const Color(0xFFDC2626),
+                      color: _hasOverlay
+                          ? const Color(0xFF065F46)
+                          : const Color(0xFFDC2626),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 8),
+            // Accessibility/Protection status
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 32),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: _hasAccessibility
+                    ? const Color(0xFFD1FAE5)
+                    : const Color(0xFFFEE2E2),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _hasAccessibility
+                      ? const Color(0xFF10B981)
+                      : const Color(0xFFEF4444),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _hasAccessibility
+                        ? Icons.security
+                        : Icons.security_outlined,
+                    color: _hasAccessibility
+                        ? const Color(0xFF065F46)
+                        : const Color(0xFFDC2626),
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    _hasAccessibility
+                        ? 'Uninstall Protection: ON ✅'
+                        : 'Uninstall Protection: OFF ❌',
+                    style: TextStyle(
+                      color: _hasAccessibility
+                          ? const Color(0xFF065F46)
+                          : const Color(0xFFDC2626),
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -329,6 +426,33 @@ class _HomeScreenState extends State<_HomeScreen> {
             ),
 
             const SizedBox(height: 16),
+
+            if (!_hasAccessibility)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32),
+                child: ElevatedButton.icon(
+                  onPressed: () async {
+                    await DeviceService.requestAccessibilityPermission();
+                    await Future.delayed(const Duration(seconds: 2));
+                    _checkPermissions();
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF7C3AED),
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(double.infinity, 48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.security),
+                  label: const Text(
+                    'Uninstall Protection should be Enable',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+
+            const SizedBox(height: 8),
 
             // Agar admin active nahi hai to enable button dikhao
             if (!_isAdmin)
@@ -345,18 +469,21 @@ class _HomeScreenState extends State<_HomeScreen> {
                     foregroundColor: Colors.white,
                     minimumSize: const Size(double.infinity, 48),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   icon: const Icon(Icons.admin_panel_settings),
-                  label: const Text('Device Admin Enable Karo',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  label: const Text(
+                    'Device Admin should be Enable',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
               ),
 
             const SizedBox(height: 12),
             ElevatedButton(
-              onPressed: () => Navigator.pushNamed(context, '/admin'),
-              child: const Text('Admin Panel'),
+              onPressed: () => Navigator.pushNamed(context, '/login'),
+              child: const Text('Admin Login'),
             ),
           ],
         ),

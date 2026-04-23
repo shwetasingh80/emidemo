@@ -15,18 +15,11 @@ import android.graphics.Typeface
 import android.os.IBinder
 import android.util.Log
 import android.view.Gravity
-import android.view.LayoutInflater
-import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/**
- * Ye service ek overlay window banata hai - exactly call screen jaisa
- * Kisi bhi app ke upar aa jaata hai, dismiss nahi hota
- * Sirf admin unlock kare tab hata
- */
 class EmiOverlayService : Service() {
 
     companion object {
@@ -43,22 +36,21 @@ class EmiOverlayService : Service() {
         }
     }
 
-    private var overlayView: View? = null
-    private lateinit var windowManager: WindowManager
+    private var overlayView: android.view.View? = null
+    private lateinit var wm: WindowManager
 
-    // Screen on hone pe overlay wapas dikhao
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_ON ||
-                intent.action == Intent.ACTION_USER_PRESENT) {
-                showOverlay()
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON,
+                Intent.ACTION_USER_PRESENT -> showOverlay()
             }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
         startForeground(NOTIF_ID, buildNotification())
 
@@ -67,13 +59,12 @@ class EmiOverlayService : Service() {
             addAction(Intent.ACTION_USER_PRESENT)
         }
         registerReceiver(screenReceiver, filter)
-
         showOverlay()
-        Log.d(TAG, "EmiOverlayService started")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        showOverlay()
+        val hide = intent?.getBooleanExtra("hide_overlay", false) ?: false
+        if (hide) removeOverlay() else showOverlay()
         return START_STICKY
     }
 
@@ -87,21 +78,19 @@ class EmiOverlayService : Service() {
 
     private fun showOverlay() {
         if (overlayView != null) return
-        if (!android.provider.Settings.canDrawOverlays(this)) {
-            Log.e(TAG, "Overlay permission nahi hai")
-            return
-        }
+        if (!android.provider.Settings.canDrawOverlays(this)) return
 
         try {
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD,
                 PixelFormat.OPAQUE
             ).apply {
@@ -110,7 +99,7 @@ class EmiOverlayService : Service() {
             }
 
             val view = buildLockView()
-            windowManager.addView(view, params)
+            wm.addView(view, params)
             overlayView = view
             Log.d(TAG, "Overlay shown")
         } catch (e: Exception) {
@@ -120,15 +109,20 @@ class EmiOverlayService : Service() {
 
     private fun removeOverlay() {
         try {
-            overlayView?.let {
-                windowManager.removeView(it)
-                overlayView = null
-            }
+            overlayView?.let { wm.removeView(it); overlayView = null }
         } catch (_: Exception) {}
     }
 
-    private fun buildLockView(): View {
-        // Root layout - puri screen cover karo
+    private fun buildLockView(): android.view.View {
+        val prefs = getSharedPreferences("emi_dpc", Context.MODE_PRIVATE)
+        val dueAmount = prefs.getString("emi_amount", "0") ?: "0"
+        val productName = prefs.getString("product_name", "Device") ?: "Device"
+        val paidEmis = prefs.getInt("paid_emis", 0)
+        val totalEmis = prefs.getInt("total_emis", 0)
+        val dueDate = prefs.getString("due_date", "") ?: ""
+        val payLink = prefs.getString("payment_link", "") ?: ""
+        val phone = prefs.getString("finance_phone", "") ?: ""
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -137,102 +131,33 @@ class EmiOverlayService : Service() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.MATCH_PARENT
             )
+            // background touches consume karo but buttons kaam karein
         }
 
-        // Lock icon text
-        val lockIcon = TextView(this).apply {
+        root.addView(TextView(this).apply {
             text = "🔒"
-            textSize = 48f
+            textSize = 52f
             gravity = Gravity.CENTER
-        }
+        })
 
-        // "Device Locked" title
-        val title = TextView(this).apply {
+        root.addView(TextView(this).apply {
             text = "Device Locked"
-            textSize = 24f
+            textSize = 26f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, 24, 0, 8)
-        }
+            setPadding(0, 20, 0, 6)
+        })
 
-        // Subtitle
-        val subtitle = TextView(this).apply {
+        root.addView(TextView(this).apply {
             text = "EMI payment pending hai"
-            textSize = 14f
+            textSize = 13f
             setTextColor(Color.parseColor("#6B7280"))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 48)
-        }
+            setPadding(0, 0, 0, 32)
+        })
 
-        // EMI info card
-        val card = buildEmiCard()
-
-        // Pay button
-        val payBtn = Button(this).apply {
-            text = "Abhi EMI Bharo"
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#EF4444"))
-            setPadding(48, 24, 48, 24)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(48, 32, 48, 16) }
-            setOnClickListener {
-                // Payment app open karo
-                try {
-                    val prefs = getSharedPreferences("emi_dpc", Context.MODE_PRIVATE)
-                    val payLink = prefs.getString("payment_link", "") ?: ""
-                    if (payLink.isNotEmpty()) {
-                        val intent = Intent(Intent.ACTION_VIEW,
-                            android.net.Uri.parse(payLink)).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        startActivity(intent)
-                    }
-                } catch (_: Exception) {}
-            }
-        }
-
-        // Call button
-        val callBtn = Button(this).apply {
-            text = "📞 Finance Company se Baat Karo"
-            textSize = 13f
-            setTextColor(Color.parseColor("#9CA3AF"))
-            setBackgroundColor(Color.parseColor("#1A1A22"))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(48, 0, 48, 0) }
-            setOnClickListener {
-                try {
-                    val prefs = getSharedPreferences("emi_dpc", Context.MODE_PRIVATE)
-                    val phone = prefs.getString("finance_phone", "") ?: ""
-                    if (phone.isNotEmpty()) {
-                        val intent = Intent(Intent.ACTION_DIAL,
-                            android.net.Uri.parse("tel:$phone")).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        startActivity(intent)
-                    }
-                } catch (_: Exception) {}
-            }
-        }
-
-        root.addView(lockIcon)
-        root.addView(title)
-        root.addView(subtitle)
-        root.addView(card)
-        root.addView(payBtn)
-        root.addView(callBtn)
-
-        return root
-    }
-
-    private fun buildEmiCard(): LinearLayout {
-        val prefs = getSharedPreferences("emi_dpc", Context.MODE_PRIVATE)
-
+        // EMI Info Card
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#1A1A22"))
@@ -243,12 +168,6 @@ class EmiOverlayService : Service() {
             ).apply { setMargins(48, 0, 48, 0) }
         }
 
-        val dueAmount = prefs.getString("emi_amount", "0") ?: "0"
-        val dueDate = prefs.getString("due_date", "") ?: ""
-        val productName = prefs.getString("product_name", "Device") ?: "Device"
-        val paidEmis = prefs.getInt("paid_emis", 0)
-        val totalEmis = prefs.getInt("total_emis", 0)
-
         fun addRow(label: String, value: String, valueColor: String = "#FFFFFF") {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -257,24 +176,20 @@ class EmiOverlayService : Service() {
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { setMargins(0, 8, 0, 8) }
             }
-            val lbl = TextView(this).apply {
+            row.addView(TextView(this).apply {
                 text = label
                 textSize = 12f
                 setTextColor(Color.parseColor("#6B7280"))
-                layoutParams = LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val val_ = TextView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(TextView(this).apply {
                 text = value
                 textSize = 13f
                 setTextColor(Color.parseColor(valueColor))
                 setTypeface(typeface, Typeface.BOLD)
                 gravity = Gravity.END
-                layoutParams = LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            row.addView(lbl)
-            row.addView(val_)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
             card.addView(row)
         }
 
@@ -282,30 +197,68 @@ class EmiOverlayService : Service() {
         addRow("EMI Progress", "$paidEmis / $totalEmis paid")
         addRow("Due Amount", "₹$dueAmount", "#F59E0B")
         if (dueDate.isNotEmpty()) addRow("Due Date", dueDate, "#EF4444")
+        root.addView(card)
 
-        return card
+        // Pay button
+        root.addView(Button(this).apply {
+            text = "Pay EMI Now — ₹$dueAmount"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#EF4444"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(48, 32, 48, 12) }
+            setOnClickListener {
+                // Overlay temporarily hide karo
+                removeOverlay()
+                // Flutter lock screen open karo
+                startActivity(Intent(this@EmiOverlayService, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    putExtra("open_payment", true)
+                })
+            }
+        })
+
+        // Call button
+        root.addView(Button(this).apply {
+            text = "📞 Finance Company se Baat Karo"
+            textSize = 13f
+            setTextColor(Color.parseColor("#9CA3AF"))
+            setBackgroundColor(Color.parseColor("#1A1A22"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(48, 0, 48, 0) }
+            setOnClickListener {
+                if (phone.isNotEmpty()) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_DIAL,
+                            android.net.Uri.parse("tel:$phone")).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                    } catch (_: Exception) {}
+                }
+            }
+        })
+
+        return root
     }
 
     private fun createNotificationChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID, "EMI Lock",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            setShowBadge(false)
-            setSound(null, null)
+        val ch = NotificationChannel(CHANNEL_ID, "EMI Lock",
+            NotificationManager.IMPORTANCE_LOW).apply {
+            setShowBadge(false); setSound(null, null)
         }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 
     private fun buildNotification(): Notification {
-        val pi = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
-        )
+        val pi = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("EMI Payment Pending")
-            .setContentText("Device locked - EMI bharo")
+            .setContentText("Device locked - EMI bharo unlock hoga")
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentIntent(pi)
             .setOngoing(true)
